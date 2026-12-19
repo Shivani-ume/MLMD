@@ -90,7 +90,7 @@ if __name__ == "__main__":
 
     variance = sum(pca.explained_variance_ratio_)
 
-    print("Variance Preserved:",++=
+    print("Variance Preserved:",
           round(variance * 100, 2), "%")
 
     output = pd.DataFrame(
