@@ -1,59 +1,57 @@
 
-import pandas as pd
-from sklearn.datasets import load_breast_cancer
-from sklearn.preprocessing import StandardScaler
+import numpy as np
 from sklearn.decomposition import PCA
-from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 
-def create_pipeline():
-    """Create a reusable scaling and PCA pipeline."""
-    return Pipeline([
-        ("scaler", StandardScaler()),
-        ("pca", PCA(n_components=0.95))
-    ])
+class StrictDataValidator:
+    """Validates input data before PCA processing."""
+
+    def validate(self, X):
+        X = np.asarray(X, dtype=np.float64)
+
+        if X.ndim != 2:
+            raise ValueError("Input must be a 2D array.")
+
+        if X.shape[0] < 2:
+            raise ValueError("At least two samples are required.")
+
+        if X.shape[1] < 1:
+            raise ValueError("At least one feature is required.")
+
+        if not np.isfinite(X).all():
+            raise ValueError("Input contains NaN or infinite values.")
+
+        if np.any(np.var(X, axis=0) == 0):
+            raise ValueError("Input contains constant features.")
+
+        return X
 
 
-def run_pca():
-    # Load dataset
-    data = load_breast_cancer()
+class PCAPipeline:
+    """Standardization and PCA pipeline."""
 
-    X = pd.DataFrame(
-        data.data,
-        columns=data.feature_names
-    )
+    def __init__(self, n_components=0.95):
+        self.n_components = n_components
+        self.validator = StrictDataValidator()
+        self.scaler = StandardScaler()
+        self.pca = PCA(n_components=n_components)
 
-    print("Original Dataset Shape:", X.shape)
+    def fit_transform(self, X):
+        X = self.validator.validate(X)
 
-    # Create and execute PCA pipeline
-    pipeline = create_pipeline()
-    X_pca = pipeline.fit_transform(X)
+        X_scaled = self.scaler.fit_transform(X)
 
-    print("Reduced Dataset Shape:", X_pca.shape)
+        X_pca = self.pca.fit_transform(X_scaled)
 
-    # Explained variance
-    pca = pipeline.named_steps["pca"]
+        return X_pca
 
-    print(
-        "Explained Variance Ratio:",
-        pca.explained_variance_ratio_
-    )
+    def transform(self, X):
+        X = self.validator.validate(X)
 
-    print(
-        "Total Explained Variance:",
-        pca.explained_variance_ratio_.sum()
-    )
+        X_scaled = self.scaler.transform(X)
 
-    # Save output
-    df = pd.DataFrame(X_pca)
-    df.to_csv("pca_output.csv", index=False)
+        return self.pca.transform(X_scaled)
 
-    print("PCA output saved successfully.")
-
-    return pipeline, X_pca
-
-
-if __name__ == "__main__":
-    run_pca()
-
-
+    def explained_variance(self):
+        return self.pca.explained_variance_ratio_
