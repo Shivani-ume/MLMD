@@ -1,168 +1,130 @@
-import pandas as pd
+
+import os
+import argparse
 import joblib
+import pandas as pd
 
-from sklearn.datasets import load_breast_cancer
-from sklearn.model_selection import train_test_split, GridSearchCV
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition import PCA
-
-from sklearn.linear_model import LogisticRegression
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.svm import SVC
-
-from sklearn.metrics import accuracy_score, f1_score
-
-from pca_pipeline import StrictDataValidator
+from pca_pipeline import StrictDataValidator, PCAPipeline
 
 
-# STEP 1: Load Dataset
+def train_pca(input_file, output_dir, n_components=0.95):
+    os.makedirs(output_dir, exist_ok=True)
 
-print("Loading Breast Cancer Dataset...")
+    print("Loading dataset...")
 
-dataset = load_breast_cancer()
+    if input_file.endswith(".csv"):
+        df = pd.read_csv(input_file)
+    elif input_file.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(input_file)
+    else:
+        raise ValueError("Unsupported file format.")
 
-X = pd.DataFrame(
-    dataset.data,
-    columns=dataset.feature_names
-)
+    print("Dataset shape:", df.shape)
 
-y = pd.Series(dataset.target)
+    # Keep numerical features only
+    X = df.select_dtypes(include=["number"])
 
-print("Dataset Shape:", X.shape)
+    if X.empty:
+        raise ValueError("No numerical columns found in dataset.")
 
+    # Validate data
+    validator = StrictDataValidator()
+    X_validated = validator.validate(X.values)
 
-# STEP 2: Split Dataset
+    print("Data validation successful.")
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X,
-    y,
-    test_size=0.2,
-    random_state=42,
-    stratify=y
-)
+    # Train PCA
+    pipeline = PCAPipeline(n_components=n_components)
 
-print("\\nTraining Samples:", len(X_train))
-print("Testing Samples:", len(X_test))
+    print("Training PCA...")
 
+    X_transformed = pipeline.fit_transform(X_validated)
 
-# STEP 3: Define Models and Parameters
+    print("PCA training completed.")
 
-models = {
-
-    "Logistic Regression": (
-        LogisticRegression(max_iter=5000),
-        {"model__C": [0.1, 1, 10]}
-    ),
-
-    "KNN": (
-        KNeighborsClassifier(),
-        {"model__n_neighbors": [3, 5, 7]}
-    ),
-
-    "Decision Tree": (
-        DecisionTreeClassifier(random_state=42),
-        {"model__max_depth": [3, 5, 10]}
-    ),
-
-    "Random Forest": (
-        RandomForestClassifier(random_state=42),
-        {"model__n_estimators": [100, 200]}
-    ),
-
-    "SVM": (
-        SVC(probability=True),
-        {
-            "model__C": [0.1, 1, 10],
-            "model__kernel": ["linear", "rbf"]
-        }
-    )
-}
-
-
-# STEP 4: Train Models Using PCA
-
-best_model = None
-best_score = 0
-best_name = ""
-
-print("\\nStarting Model Training...\\n")
-
-for name, (classifier, parameters) in models.items():
-
-    pipeline = Pipeline([
-        ("validator", StrictDataValidator()),
-        ("scaler", StandardScaler()),
-        ("pca", PCA(n_components=0.95)),
-        ("model", classifier)
-    ])
-
-    grid_search = GridSearchCV(
-        estimator=pipeline,
-        param_grid=parameters,
-        cv=5,
-        scoring="f1",
-        n_jobs=-1
+    # Save transformed data
+    transformed_df = pd.DataFrame(
+        X_transformed,
+        columns=[
+            f"PC{i + 1}"
+            for i in range(X_transformed.shape[1])
+        ]
     )
 
-    print("Training:", name)
+    transformed_path = os.path.join(
+        output_dir,
+        "pca_transformed.csv"
+    )
 
-    grid_search.fit(X_train, y_train)
+    transformed_df.to_csv(transformed_path, index=False)
 
-    print("Cross Validation F1:",
-          round(grid_search.best_score_, 4))
+    # Save PCA pipeline
+    model_path = os.path.join(
+        output_dir,
+        "pca_model.joblib"
+    )
 
-    print("Best Parameters:", grid_search.best_params_)
+    joblib.dump(pipeline, model_path)
 
-    if grid_search.best_score_ > best_score:
+    # Save explained variance
+    variance = pipeline.explained_variance()
 
-        best_score = grid_search.best_score_
-        best_model = grid_search.best_estimator_
-        best_name = name
+    variance_df = pd.DataFrame({
+        "Principal_Component": [
+            f"PC{i + 1}" for i in range(len(variance))
+        ],
+        "Explained_Variance_Ratio": variance
+    })
 
-    print("-" * 45)
+    variance_path = os.path.join(
+        output_dir,
+        "explained_variance.csv"
+    )
 
+    variance_df.to_csv(variance_path, index=False)
 
-# STEP 5: Evaluate Best Model
+    print("\nTraining Results")
+    print("-------------------------")
+    print("Original features:", X.shape[1])
+    print("PCA components:", X_transformed.shape[1])
+    print("Explained variance:", variance.sum())
 
-print("\\nBEST MODEL:", best_name)
-
-predictions = best_model.predict(X_test)
-
-accuracy = accuracy_score(y_test, predictions)
-f1 = f1_score(y_test, predictions)
-
-print("\\nMODEL EVALUATION")
-
-print("Accuracy:", round(accuracy, 4))
-print("F1 Score:", round(f1, 4))
-
-
-# STEP 6: Display PCA Results
-
-pca = best_model.named_steps["pca"]
-
-print("\\nPCA RESULTS")
-
-print("Original Features:", X.shape[1])
-print("Reduced Features:", pca.n_components_)
-
-variance = sum(pca.explained_variance_ratio_)
-
-print("Variance Preserved:",
-      round(variance * 100, 2), "%")
+    print("\nSaved files:")
+    print(transformed_path)
+    print(model_path)
+    print(variance_path)
 
 
-# STEP 7: Save Best Model
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Train PCA model"
+    )
 
-joblib.dump(
-    best_model,
-    "pca_breast_cancer_model.joblib"
-)
+    parser.add_argument(
+        "--input",
+        type=str,
+        default="data.csv",
+        help="Input CSV or Excel dataset"
+    )
 
-print("\\nBest model saved successfully!")
-print("File: pca_breast_cancer_model.joblib")
+    parser.add_argument(
+        "--output",
+        type=str,
+        default="pca_output",
+        help="Output directory"
+    )
 
-print("\\nTRAINING COMPLETED!")
+    parser.add_argument(
+        "--components",
+        type=float,
+        default=0.95,
+        help="PCA explained variance target (0 to 1)"
+    )
+
+    args = parser.parse_args()
+
+    train_pca(
+        input_file=args.input,
+        output_dir=args.output,
+        n_components=args.components
+    )
